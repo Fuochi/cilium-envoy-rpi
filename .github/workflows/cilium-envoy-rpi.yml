@@ -118,7 +118,10 @@ jobs:
           DOCKER_BUILD_OPTS="--output=type=docker" \
           make docker-image-envoy
           # Capture the freshly built local image (exclude the *-builder images)
-          built="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '/cilium-envoy:' | grep -v -- '-builder' | head -n1)"
+          # Upstream tags the result quay.io/cilium/cilium-envoy-DEV:<branch>-arm64,
+          # so match cilium-envoy OR cilium-envoy-dev (but never the -builder images).
+          built="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '/cilium-envoy(-dev)?:' | grep -v -- '-builder' | head -n1)"
+          if [ -z "$built" ]; then echo "ERROR: built image not found. docker images:"; docker images; exit 1; fi
           echo "Built local image: $built"
           echo "BUILT_IMAGE=$built" >> "$GITHUB_ENV"
 
