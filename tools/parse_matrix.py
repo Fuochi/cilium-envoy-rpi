@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, urllib.request
 
 readme = sys.argv[1] if len(sys.argv) > 1 else "README.md"
 
@@ -38,16 +38,31 @@ if os.environ.get("LATEST_PATCH_ONLY", "true") == "true":
 else:
     selected = rows
 
-# --- 2b. dedupe by concrete Envoy version, map to release branch -------------
-groups = {}
+# --- 2b. resolve each Cilium release's EXACT pinned cilium-envoy commit -------
+# Cilium checks the proxy git SHA, not just the Envoy version, so we must build
+# the precise commit each release pins. Its Helm chart records a cilium-envoy
+# image tag shaped like  v1.35.9-1748963950-8ce3bb4eca0...  (envoy-ts-proxysha).
+def pinned_commit(cilium):
+    url = (f"https://raw.githubusercontent.com/cilium/cilium/{cilium}"
+           f"/install/kubernetes/cilium/values.yaml")
+    try:
+        data = urllib.request.urlopen(url, timeout=30).read().decode()
+    except Exception as e:
+        print(f"WARN: cannot fetch values.yaml for {cilium}: {e}", file=sys.stderr)
+        return None
+    m = re.search(r"(v\d+\.\d+\.\d+)-\d+-([0-9a-f]{40})", data)
+    return (m.group(1), m.group(2)) if m else None
+
+# --- 2c. dedupe by pinned proxy commit ---------------------------------------
+groups = {}                          # proxy_sha -> {envoy, sha, ciliums:[]}
 for cil, env in selected:
-    if "(" in cil or "x" in env:           # skip moving targets: (main) / v1.36.x
+    if "(" in cil or "x" in env:      # skip moving targets: (main) / v1.36.x
         continue
-    m = re.match(r"v(\d+)\.(\d+)\.\d+", env)
-    if not m:
+    pin = pinned_commit(cil)
+    if not pin:
         continue
-    branch = f"v{m.group(1)}.{m.group(2)}"
-    g = groups.setdefault(env, {"envoy": env, "branch": branch, "ciliums": []})
+    envoy, sha = pin
+    g = groups.setdefault(sha, {"envoy": envoy, "sha": sha, "ciliums": []})
     g["ciliums"].append(cil)
 
 # --- 3. find tags already in GHCR so we only build what's new ----------------
@@ -65,10 +80,11 @@ except Exception:
 
 force = os.environ.get("FORCE_ALL", "false") == "true"
 include = []
-for env, g in sorted(groups.items()):
-    if not force and f"{env}-arm64-rpi" in existing:
+for sha, g in sorted(groups.items(), key=lambda kv: kv[1]["envoy"]):
+    tag = f"{g['envoy']}-{sha[:12]}-arm64-rpi"   # canonical, unique per commit
+    if not force and tag in existing:
         continue
-    include.append({"envoy": env, "branch": g["branch"],
+    include.append({"envoy": g["envoy"], "sha": sha, "tag": tag,
                     "ciliums": " ".join(g["ciliums"])})
 
 matrix = {"include": include}

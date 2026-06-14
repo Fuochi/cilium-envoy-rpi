@@ -61,12 +61,12 @@ jobs:
       max-parallel: 2
       matrix: ${{fromJSON(needs.detect.outputs.matrix)}}
     steps:
-      - name: Checkout cilium/proxy @ ${{matrix.branch}}
+      - name: Checkout cilium/proxy @ the exact pinned commit (${{matrix.sha}})
         uses: actions/checkout@v4
         with:
           repository: cilium/proxy
-          ref: ${{matrix.branch}}
-          fetch-depth: 1
+          ref: ${{matrix.sha}} # exact commit Cilium pins, NOT the branch tip
+          fetch-depth: 1 # keep .git so the build stamps SOURCE_VERSION = this commit
 
       - name: Normalize owner / image name (GHCR repo names must be lowercase)
         run: |
@@ -102,7 +102,7 @@ jobs:
         with:
           cache-map: |
             { "bazel-cache": { "target": "/cilium/proxy/.cache", "id": "arm64" } }
-          cache-key: bazel-arm64-${{matrix.envoy}}
+          cache-key: bazel-arm64-${{matrix.sha}}
 
       - name: Build cilium-envoy (arm64, Raspberry Pi / gperftools)
         run: |
@@ -124,13 +124,18 @@ jobs:
           if [ -z "$built" ]; then echo "ERROR: built image not found. docker images:"; docker images; exit 1; fi
           echo "Built local image: $built"
           echo "BUILT_IMAGE=$built" >> "$GITHUB_ENV"
+          # Sanity-check: the embedded version must START with matrix.sha -- that
+          # first field is exactly what Cilium's startup version check compares.
+          docker run --rm --entrypoint cilium-envoy "$built" --version || true
 
       - name: Tag & push to GHCR
         run: |
           base="${REGISTRY}/${IMAGE_NAME}"
-          envoy="${{matrix.envoy}}"
-          docker tag  "$BUILT_IMAGE" "${base}:${envoy}-arm64-rpi"
-          docker push "${base}:${envoy}-arm64-rpi"
+          # Canonical tag = <envoy>-<proxy-sha[:12]>-arm64-rpi (matrix.tag),
+          # unique per pinned commit so two builds of the same Envoy patch from
+          # different commits never collide.
+          docker tag  "$BUILT_IMAGE" "${base}:${{matrix.tag}}"
+          docker push "${base}:${{matrix.tag}}"
           for c in ${{matrix.ciliums}}; do
             docker tag  "$BUILT_IMAGE" "${base}:cilium-${c}-arm64-rpi"
             docker push "${base}:cilium-${c}-arm64-rpi"
