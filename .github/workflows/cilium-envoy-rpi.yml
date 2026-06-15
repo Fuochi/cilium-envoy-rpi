@@ -22,8 +22,8 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{github.repository_owner}}/cilium-envoy
   OWNER: ${{github.repository_owner}}
-  UPSTREAM: cilium/proxy
-  LATEST_PATCH_ONLY: 'true' # "false" = build every patch in the matrix
+  LATEST_PATCH_ONLY: 'true' # "false" = publish an alias for every patch of the kept minors
+  KEEP_MINORS: '3' # how many of the newest Cilium minor series to track (Cilium supports ~3)
   # NOTE: OWNER/IMAGE_NAME below may contain uppercase (e.g. "Fuochi"). GHCR
   # requires lowercase repo names, so each job re-derives a lowercase OWNER in
   # a "Normalize owner" step before any image tag is built.
@@ -41,15 +41,14 @@ jobs:
       - name: Checkout (for tools/parse_matrix.py)
         uses: actions/checkout@v4
 
-      - name: Fetch upstream compatibility matrix
-        run: curl -fsSL "https://raw.githubusercontent.com/${UPSTREAM}/main/README.md" -o README.upstream.md
+      # removed step: the parser now lists Cilium release tags via the GitHub API. Legacy fetch was: curl https://raw.githubusercontent.com/${UPSTREAM}/main/README.md" -o README.upstream.md
 
-      - name: Parse matrix & compute work list
+      - name: Compute work list (enumerate Cilium releases → pinned commits)
         id: parse
         env:
           GH_TOKEN: ${{secrets.GITHUB_TOKEN}}
           FORCE_ALL: ${{inputs.force_all}}
-        run: python3 tools/parse_matrix.py README.upstream.md
+        run: python3 tools/parse_matrix.py
 
   build:
     needs: detect

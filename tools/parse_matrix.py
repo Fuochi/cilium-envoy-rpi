@@ -1,63 +1,60 @@
 #!/usr/bin/env python3
-import json, os, re, subprocess, sys, urllib.request
+"""Build the list of cilium-envoy images to publish.
 
-readme = sys.argv[1] if len(sys.argv) > 1 else "README.md"
+Enumerates real Cilium stable releases straight from cilium/cilium (the
+cilium/proxy README matrix lags and often lists only the .0 patch of a minor),
+keeps the newest patch of each of the most recent KEEP_MINORS minors -- or every
+patch when LATEST_PATCH_ONLY="false" -- reads each release's EXACT pinned
+cilium-envoy commit from its Helm chart, and dedupes by that commit.
+"""
+import json, os, re, subprocess, sys
 
-# --- 1. parse the markdown compatibility table -------------------------------
-rows, in_table = [], False
-for raw in open(readme):
-    line = raw.strip()
-    if line.startswith("| Cilium Version"):
-        in_table = True
-        continue
-    if in_table:
-        if not line.startswith("|"):
-            break
-        if set(line) <= set("|-: "):      # separator row
-            continue
-        cols = [c.strip() for c in line.strip("|").split("|")]
-        if len(cols) >= 2:
-            rows.append((cols[0], cols[1]))   # (cilium, envoy)
+KEEP_MINORS       = int(os.environ.get("KEEP_MINORS", "3"))
+LATEST_PATCH_ONLY = os.environ.get("LATEST_PATCH_ONLY", "true") == "true"
 
-# --- 2a. keep only the newest patch within each Cilium minor -----------------
-# Toggle with LATEST_PATCH_ONLY (default "true"); "false" builds every patch.
 def ver(v):
-    m = re.match(r"v(\d+)\.(\d+)\.(\d+)$", v)
+    m = re.match(r"v(\d+)\.(\d+)\.(\d+)$", v)   # stable vX.Y.Z only (skip -rc/-pre)
     return tuple(int(x) for x in m.groups()) if m else None
 
-if os.environ.get("LATEST_PATCH_ONLY", "true") == "true":
-    newest = {}                       # minor -> (version_tuple, cilium, envoy)
-    for cil, env in rows:
-        t = ver(cil)
-        if not t:                     # skip "(main)" and similar
-            continue
-        minor = (t[0], t[1])
-        if minor not in newest or t > newest[minor][0]:
-            newest[minor] = (t, cil, env)
-    selected = [(c, e) for _, c, e in newest.values()]
-else:
-    selected = rows
+def gh(*args):
+    return subprocess.check_output(["gh", "api", *args],
+                                   stderr=subprocess.DEVNULL).decode()
 
-# --- 2b. resolve each Cilium release's EXACT pinned cilium-envoy commit -------
-# Cilium checks the proxy git SHA, not just the Envoy version, so we must build
-# the precise commit each release pins. Its Helm chart records a cilium-envoy
-# image tag shaped like  v1.35.9-1748963950-8ce3bb4eca0...  (envoy-ts-proxysha).
+# --- 1. enumerate real Cilium stable release tags ----------------------------
+tags = gh("--paginate", "/repos/cilium/cilium/tags", "--jq", ".[].name").split()
+stable = sorted({t for t in tags if ver(t)}, key=ver)
+
+# --- 2a. choose which Cilium versions to publish -----------------------------
+newest = {}                                  # (maj,min) -> (tuple, tag)
+for t in stable:
+    vt = ver(t); minor = (vt[0], vt[1])
+    if minor not in newest or vt > newest[minor][0]:
+        newest[minor] = (vt, t)
+
+keep = set(sorted(newest, reverse=True)[:KEEP_MINORS])   # newest KEEP_MINORS minors
+if LATEST_PATCH_ONLY:
+    selected = [newest[m][1] for m in keep]                       # newest patch / minor
+else:
+    selected = [t for t in stable if (ver(t)[0], ver(t)[1]) in keep]   # every patch
+
+# --- 2b. resolve each release's EXACT pinned cilium-envoy commit -------------
+# Cilium checks the proxy git SHA, not just the Envoy version. Each release's
+# Helm chart pins a cilium-envoy image tag shaped  v1.35.9-1748963950-8ce3bb4...
 def pinned_commit(cilium):
-    url = (f"https://raw.githubusercontent.com/cilium/cilium/{cilium}"
-           f"/install/kubernetes/cilium/values.yaml")
+    api = ("/repos/cilium/cilium/contents/"
+           f"install/kubernetes/cilium/values.yaml?ref={cilium}")
     try:
-        data = urllib.request.urlopen(url, timeout=30).read().decode()
+        data = gh(api, "-H", "Accept: application/vnd.github.raw")
     except Exception as e:
-        print(f"WARN: cannot fetch values.yaml for {cilium}: {e}", file=sys.stderr)
+        print(f"WARN: cannot read values.yaml for {cilium}: {e}", file=sys.stderr)
         return None
     m = re.search(r"(v\d+\.\d+\.\d+)-\d+-([0-9a-f]{40})", data)
     return (m.group(1), m.group(2)) if m else None
+# unused-legacy: https://raw.githubusercontent.com/cilium/cilium/{cilium}"
 
 # --- 2c. dedupe by pinned proxy commit ---------------------------------------
 groups = {}                          # proxy_sha -> {envoy, sha, ciliums:[]}
-for cil, env in selected:
-    if "(" in cil or "x" in env:      # skip moving targets: (main) / v1.36.x
-        continue
+for cil in selected:
     pin = pinned_commit(cil)
     if not pin:
         continue
