@@ -39,7 +39,7 @@ jobs:
         run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
 
       - name: Checkout (for tools/parse_matrix.py)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # removed step: the parser now lists Cilium release tags via the GitHub API. Legacy fetch was: curl https://raw.githubusercontent.com/${UPSTREAM}/main/README.md" -o README.upstream.md
 
@@ -61,7 +61,7 @@ jobs:
       matrix: ${{fromJSON(needs.detect.outputs.matrix)}}
     steps:
       - name: Checkout cilium/proxy @ the exact pinned commit (${{matrix.sha}})
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: cilium/proxy
           ref: ${{matrix.sha}} # exact commit Cilium pins, NOT the branch tip
