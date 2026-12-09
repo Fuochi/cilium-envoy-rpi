@@ -97,7 +97,7 @@ jobs:
         # Persists BuildKit's id=arm64 cache mount (/cilium/proxy/.cache). Bazel's
         # disk cache keeps COMPLETED actions, so a cancelled run resumes next time.
         # Saves in a post-step (best-effort on timeout). Pin to the latest v3 tag.
-        uses: reproducible-containers/buildkit-cache-dance@v3.1.2
+        uses: reproducible-containers/buildkit-cache-dance@v3.4.0
         with:
           cache-map: |
             { "bazel-cache": { "target": "/cilium/proxy/.cache", "id": "arm64" } }
