@@ -53,7 +53,7 @@ jobs:
   build:
     needs: detect
     if: needs.detect.outputs.any == 'true'
-    runs-on: ubuntu-24.04-arm # NATIVE arm64 runner (free on public repos). gperftools must be compiled on real arm64 -- QEMU/cross builds of it fail.
+    runs-on: ubuntu-26.04-arm # NATIVE arm64 runner (free on public repos). gperftools must be compiled on real arm64 -- QEMU/cross builds of it fail.
     timeout-minutes: 350 # GitHub hard-cancels hosted jobs at 6h; stop short so the cache post-step still runs
     strategy:
       fail-fast: false
